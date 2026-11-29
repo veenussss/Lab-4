@@ -1,8 +1,8 @@
-# Crypto Server — Message Format Specification (v2)
+# Crypto Server — Message Format Specification (v3)
 
-For developers writing their own client for the crypto server. Any language works. You need only a TCP socket library, a JSON library, base64, an AES-256-GCM implementation, and SHA-256.
+For developers writing their own client for the crypto server. Any language works. You need only a TCP socket library, a JSON library, base64, an AES-256-GCM implementation, SHA-256, and (to verify certificates) RSA-PSS signature verification.
 
-**What is new in v2:** the `verify_hmac` command and the course HMAC algorithm (sections 4.1, 4.2, 6). Everything else is unchanged from v1.
+**What is new in v3:** the `get_certificate` command, the new "no certificate" error, and section 13 (the certificate format and how to verify a certificate). Everything else is unchanged from v2.
 
 Your instructor will give you: the **server IP address**, the **port** (normally `8080`), and your **username**.
 
@@ -15,6 +15,7 @@ Your instructor will give you: the **server IP address**, the **port** (normally
 | `get_key` | Returns a new random 256-bit AES key. The server does not remember it. |
 | `decrypt` | You send an encrypted file and its key; the server returns the decrypted file. |
 | `verify_hmac` | You send a file, a key and an HMAC computed by your client; the server checks the HMAC and answers `VERIFIED` or `FAILED`. |
+| `get_certificate` | You name a user; the server returns that user's certificate (a small text file, section 13), or an error if there is none. |
 
 **Encryption is done by your client, locally.** The server never encrypts. The normal workflow:
 
@@ -29,6 +30,12 @@ Your instructor will give you: the **server IP address**, the **port** (normally
 3. Later, send `verify_hmac` with the file, K and the HMAC; the server tells you whether they match.
 
 The two workflows are independent. The HMAC can be computed over any file.
+
+**Certificates are checked by your client, locally.** The workflow:
+
+1. Send `get_certificate` naming the user whose certificate you want; receive the certificate file.
+2. Verify its signature with the course CA's public key, which you were given separately (section 13). The server does **not** check certificates.
+3. Only if it verifies, use the user's public key from it.
 
 ## 2. Transport
 
@@ -65,7 +72,7 @@ All requests need these header fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `type` | string | Command: `"get_key"`, `"decrypt"` or `"verify_hmac"` |
+| `type` | string | Command: `"get_key"`, `"decrypt"`, `"verify_hmac"` or `"get_certificate"` |
 | `username` | string | Your assigned username. 1–32 characters from `A-Z a-z 0-9 _ . -`. Case-sensitive. |
 | `payload_len` | integer ≥ 0 | Byte length of the payload that follows. Use `0` when there is none. |
 
@@ -100,6 +107,18 @@ The payload is the file the HMAC was computed over, exactly as it is on disk.
 {"type":"verify_hmac","username":"student01","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","hmac":"WFxl5t64uHbtdCIsWWQGDnBxkt+M6bkbYZjeFz+//y4=","payload_len":11}
 ```
 
+**`get_certificate`**: one extra field, no payload.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `cert_username` | string | The username named on the certificate you want. 1–32 characters from `A-Z a-z 0-9 _ -` (**no dot**). Case-sensitive. This is separate from `username`, which is you. |
+
+```json
+{"type":"get_certificate","username":"student01","cert_username":"mperkin2","payload_len":0}
+```
+
+The user named in `cert_username` does not have to be a user of the server; only *you* (`username`) must be recognized.
+
 ### 4.2 Replies (server → client)
 
 The reply uses the same framing.
@@ -109,6 +128,7 @@ The reply uses the same framing.
 | `key_result` | `key`: base64 of the new 32-byte key | none |
 | `decrypt_result` | none | the decrypted file bytes |
 | `verify_result` | `result`: `"VERIFIED"` or `"FAILED"` | none |
+| `certificate_result` | none | the certificate file, exactly as stored (section 13) |
 | `error` | `detail`: text | none |
 
 Replies also contain `payload_len`. Read it, and then read exactly that many payload bytes.
@@ -118,12 +138,14 @@ Replies also contain `payload_len`. Read it, and then read exactly that many pay
 {"type":"decrypt_result","payload_len":11}
 {"type":"verify_result","result":"VERIFIED","payload_len":0}
 {"type":"verify_result","result":"FAILED","payload_len":0}
+{"type":"certificate_result","payload_len":501}
+{"type":"error","detail":"no certificate for that user","payload_len":0}
 {"type":"error","detail":"error processing request","payload_len":0}
 ```
 
 ### 4.3 Errors
 
-The server uses **one generic error** for every failure and gives no reason. Possible causes:
+The server uses **one generic error** (`"detail":"error processing request"`) for every failure and gives no reason, with one exception (below). Possible causes:
 
 - username not recognized, or not 1–32 allowed characters
 - unknown or unsupported `type`
@@ -131,8 +153,11 @@ The server uses **one generic error** for every failure and gives no reason. Pos
 - payload larger than the limit
 - wrong key, key not 32 bytes, or a file that was modified or corrupted (`decrypt`)
 - `verify_hmac` with a missing `key` or `hmac`, or one that is not valid base64 or does not decode to exactly 32 bytes
+- `get_certificate` with a missing or invalid `cert_username` (not a string, or not 1–32 characters from `A-Z a-z 0-9 _ -`)
 
 After an error the server may close the connection. Treat `error` as the end of that exchange.
+
+**The one specific error.** If a `get_certificate` request is well formed but the server has no certificate for that user, the server replies with `type` `error` and `detail` exactly `"no certificate for that user"`. Show this to your user as "no certificate for that user", not as a program failure.
 
 **A failed verification is not an error.** If a `verify_hmac` request is well formed but the HMAC does not match the file and key, the server replies with `verify_result` and `"result":"FAILED"`. Only a badly formed request gets `error`. Your client should show these two outcomes differently, so a failed check isn't confused with a bad request.
 
@@ -218,6 +243,14 @@ client closes the connection
 ```
 client -> server:  [len][{"type":"verify_hmac","username":"u","key":"...","hmac":"...","payload_len":N}][N bytes]
 server -> client:  [len][{"type":"verify_result","result":"VERIFIED","payload_len":0}]
+client closes the connection
+```
+
+**Get a certificate**
+
+```
+client -> server:  [len][{"type":"get_certificate","username":"u","cert_username":"mperkin2","payload_len":0}]
+server -> client:  [len][{"type":"certificate_result","payload_len":501}][501 bytes]
 client closes the connection
 ```
 
@@ -342,6 +375,15 @@ def verify_on_server(host, port, user, key, mac, data):
         raise RuntimeError("server error")        # bad request, not a failed check
     return reply["result"] == "VERIFIED"
 
+def get_certificate(host, port, user, cert_user):
+    hdr = {"type": "get_certificate", "username": user, "cert_username": cert_user}
+    reply, data = exchange(host, port, hdr)
+    if reply["type"] == "certificate_result":
+        return data                               # verify it before trusting it (section 13)
+    if reply["type"] == "error" and reply.get("detail") == "no certificate for that user":
+        return None
+    raise RuntimeError("server error")
+
 def decrypt_on_server(host, port, user, key, blob):
     hdr = {"type": "decrypt", "username": user, "key": base64.b64encode(key).decode()}
     reply, data = exchange(host, port, hdr, blob)
@@ -352,7 +394,7 @@ def decrypt_on_server(host, port, user, key, blob):
 
 ## 11. Notes for using an AI coding assistant (such as Claude Code)
 
-Put this file in your project folder, and tell the assistant to read it first (for example, "Read crypto_message_spec_v1.md and implement a client for it"). A few things make that go faster and more reliably.
+Put this file in your project folder, and tell the assistant to read it first (for example, "Read crypto_message_spec_v3.md and implement a client for it"). A few things make that go faster and more reliably.
 
 **Give it what it needs up front.**
 - The spec file, your server IP, port, and username. Keep the username out of any shared repo.
@@ -368,6 +410,8 @@ Put this file in your project folder, and tell the assistant to read it first (f
 
 **Ask it to write a local fake server** that speaks this protocol on `127.0.0.1`, so it can test your client without the real server or network. A fake server only needs to implement section 3 and echo canned replies. It can also implement the section 6 HMAC check using the same code as your client, which proves your client and fake server agree but not that they are correct, so always check against the section 9 vectors too.
 
+6. Certificates: first the certificate verification code, tested against the test certificate in section 13 before any networking, then a `get_certificate` round trip. A modified certificate must be rejected.
+
 **Common mistakes to tell it to avoid:**
 - Using little-endian or the wrong width for the 4-byte length prefix. It is big-endian, 4 bytes.
 - Reading with a single `recv()` instead of looping until all bytes arrive.
@@ -381,6 +425,8 @@ Put this file in your project folder, and tell the assistant to read it first (f
 - Forgetting `payload_len` in the header, or setting it to a wrong value.
 - Doing network calls on a UI thread, which freezes the window.
 - Printing or logging keys.
+- Trusting a certificate that you did not verify, or verifying it with a hash or padding other than the ones in section 13.
+- Reading the certificate with LF line endings: the signed text uses CRLF after every line.
 
 **When something fails**, the server error is deliberately vague, so don't ask the assistant to guess from it. Instead, have it check each part separately: does the framing match the vector, does the encrypted file match the test vector, does a file produced by your client decrypt locally with a standard tool. Then look at the connection, the username, and the file size.
 
@@ -397,3 +443,77 @@ Put this file in your project folder, and tell the assistant to read it first (f
 - [ ] files over the size limit are refused before sending
 - [ ] `error` replies and connection failures are shown clearly to the user
 - [ ] the key is never shown or logged
+- [ ] `get_certificate` sends `cert_username` (no dots) and treats the reply `"no certificate for that user"` as its own message
+- [ ] a certificate is verified (section 13) before its public key is used; one that fails is rejected
+
+## 13. Certificates
+
+A certificate is a small text file issued by the course Certification Authority (CA). It ties a username to that user's public key under the class parameters `p` and `alpha`. The server stores the files and hands them out; **it does not check them, and it does not have the CA key.** Your client must verify each certificate itself before trusting it.
+
+### 13.1 Format
+
+Exactly six lines. **Every line, including the last, ends with the two bytes CRLF (`0D 0A`).** ASCII only, no blank lines.
+
+```
+prime number basis = <p>
+primitive element = <alpha>
+username = <username>
+user public key = <public key, an integer>
+----------------------------------------
+<signature: standard base64 on one line>
+```
+
+Line 5 is exactly 40 hyphens. The username has letters, digits, `-` and `_` only.
+
+### 13.2 Signature
+
+- Signed data: the bytes of lines 1 to 5, **each followed by CRLF** (so the hyphen line and its CRLF are included, and the signature line is not).
+- Algorithm: RSA-PSS with SHA-256, MGF1 with SHA-256, salt length 32 bytes. The CA key is a 2048-bit RSA key, so the signature is 256 bytes, which is 344 characters of base64.
+- Line 6 is the standard base64 (with `=` padding) of the signature bytes.
+
+### 13.3 Verification (do all of these, in this order)
+
+1. The file has the format of 13.1.
+2. The signature verifies with the **CA public key** you were given in `Pre_installed_CA_information.txt` (it is not in the certificate). If it does not verify, reject the certificate; the public key in it must not be used.
+3. The `username` line equals the username you asked for. (Otherwise a wrong certificate could be substituted.)
+4. `p` and `alpha` in the certificate equal the values in `Pre_installed_CA_information.txt` (`p = 4294967291`, `alpha = 1000005`).
+5. The public key is an integer from 1 to `p - 1`.
+
+Only then use the public key.
+
+### 13.4 Python, for reference
+
+```python
+import base64
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+
+def signature_ok(cert_bytes, ca_public_key_pem):          # step 2 only
+    lines = cert_bytes.decode("ascii").split("\r\n")     # 6 lines, then "" after the last CRLF
+    signed = ("\r\n".join(lines[:5]) + "\r\n").encode("ascii")
+    signature = base64.b64decode(lines[5], validate=True)
+    key = serialization.load_pem_public_key(ca_public_key_pem)
+    try:
+        key.verify(signature, signed,
+                   padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+                   hashes.SHA256())
+        return True
+    except InvalidSignature:
+        return False
+```
+
+### 13.5 Test certificate
+
+This certificate (shown here with ordinary line breaks; the real file has CRLF after every line, 501 bytes) must **verify** with the CA public key from `Pre_installed_CA_information.txt`:
+
+```
+prime number basis = 4294967291
+primitive element = 1000005
+username = mperkin2
+user public key = 1034503561
+----------------------------------------
+aubjeDsCo/9gC7KQR0Ifdmp82A5wVjlVJH+liYp6CvOwAVu0dVMM4keg5MTfoFsAIP4txpLTV3r2BBvh5R6Eu1w7j3hdfICZqJN60yFOyx5IWAlCksUBjEC1p0HplwaJeqPTFij22rk1+u1TfaEVCDe53IquC9uPGrkHb2feVcuc27cfcZtspGxK5r7/4TIEecgsGTvjYhkjiQBBRujUYRBeWomVrXja/cacau8tE7z5dVgGb7Qn4VodwAQsSRjm5xdNpdBDgsX39V8c88Ea7ZUCQB0R5CHeaTuOSnZab6eyzxu2DUgXF0SCNOg4AjnZrSztPc4xDxH7K0vB8NYmjQ==
+```
+
+If you change any character of lines 1 to 4, or the divider line, it must **fail** to verify.
