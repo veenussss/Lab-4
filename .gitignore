@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.coverage
+my_private_key.txt
+aes_key.txt
+elgamal_encrypted.txt
+*.key.tmp
+.env
+.env.*
+*.local
+*_certificate.txt
+tmp/
+test-results/
+results/
+encrypted files from TA/
