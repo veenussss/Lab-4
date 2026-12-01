@@ -1,4 +1,4 @@
-## 1. Objective and scope
+## 1. Objective and Scope
 
 Build a command-line Python client that:
 
@@ -10,7 +10,7 @@ Only the holder of the recipient's El Gamal private exponent can recover the AES
 
 Read `crypto_message_spec_v3.md` from the working folder for command `get_certificate`. The AES key is generated locally.
 
-## 2. Configuration, inputs, outputs, environment
+## 2. Configuration, Inputs, Outputs, Environment
 
 The client is written in Python 3 and uses the `cryptography` library for RSA-PSS verification, plus the standard `socket`, `struct`, `json`, `base64` and `secrets` modules. RSA must not be implemented by hand.
 
@@ -23,7 +23,7 @@ The client is written in Python 3 and uses the `cryptography` library for RSA-PS
 - **Default username**: (`username` in the request header). The server only accepts requests from recognised users. Take it from an environment variable `CRYPTO_USERNAME` (the value is `vkanobay`), falling back to a prompt if the variable is not set. Never hard-code it in the source, and keep it out of shared logs and shared repos.
 - **The recipient's username**: (`cert_username` in the request header): the user whose certificate is sought after. There should be a prompt for it.
 
-**Input file: `Pre_installed_CA_information.txt`.** It contains explanatory text followed by three items:
+**Input file: `Pre_installed_CA_information.txt`** It contains explanatory text followed by three items:
 - `p = 4294967291` - the El Gamal prime, shared by everyone (the largest prime below 2^32).
 - `alpha = 1000005` - the El Gamal base alpha (the primitive element), shared by everyone.
 - `CA public RSA key =` followed by a PEM block (`-----BEGIN PUBLIC KEY-----` … `-----END PUBLIC KEY-----`), a 2048-bit RSA public key.
@@ -48,11 +48,11 @@ The client must read p and alpha from this file (not hard-code them) and load th
 
 **Layout**: `client.py` (CLI), `protocol.py` (framing and `get_certificate`), `cert.py` (parse and verify), `elgamal.py` (math), `aeskey.py`, `tests/`.
 
-## 3. Server protocol (`get_certificate`)
+## 3. Server Protocol (`get_certificate`)
 
 Follow sections 2-4 and 7 of the `cryto_message_spec_v3.md` file in the folder.
 
-## 4. Functional requirements
+## 4. Functional Requirements
 
 ### FR1 - Load the CA information
 - Read `Pre_installed_CA_information.txt`.
@@ -66,7 +66,7 @@ Follow sections 2-4 and 7 of the `cryto_message_spec_v3.md` file in the folder.
 
 ### FR3 - Verify the certificate (critical; all steps, in this order)
 
-**Certificate format.**: 
+**Certificate format**: 
 - The file is exactly six lines.
 - Every line, including the last, ends with CRLF (`\r\n`). 
 - ASCII only, no blank lines:
@@ -79,16 +79,16 @@ user public key = <integer>
 <signature: standard base64 on one line>
 ```
 
-**Verification steps*:
-1. **Format check.**: The bytes decode as ASCII, end with `\r\n`, and `split("\r\n")` gives exactly 7 items (6 lines plus a final empty string). Line 5 is exactly 40 hyphens. Lines 1-4 match the labels `prime number basis = `, `primitive element = `, `username = `, `user public key = `, with integer values for p, alpha and the public key.
-2. **Signature check.**:
+**Verification steps**:
+1. **Format check**: The bytes decode as ASCII, end with `\r\n`, and `split("\r\n")` gives exactly 7 items (6 lines plus a final empty string). Line 5 is exactly 40 hyphens. Lines 1-4 match the labels `prime number basis = `, `primitive element = `, `username = `, `user public key = `, with integer values for p, alpha and the public key.
+2. **Signature check**:
    - Signed data: the bytes of lines 1 to 5, each followed by CRLF. The hyphen line and its CRLF are included, and the signature line is not.
    - Signature: line 6, decoded with standard base64 (`validate=True`). It is a 256-byte RSA-2048 signature (344 base64 characters).
    - Verify with the CA key from FR1: RSA-PSS, MGF1 with SHA-256, salt length 32, hash SHA-256.
    - On `InvalidSignature`, reject the certificate. Nothing in it may be used.
-3. **Username check.**: The `username` line equals the username that was requested (case-sensitive). This stops a wrong certificate being substituted.
-4. **Parameter check.**: `p` and `alpha` in the certificate equal the values from `Pre_installed_CA_information.txt`.
-5. **Public key range.**: The user public key is an integer with `1 ≤ key ≤ p - 1`.
+3. **Username check**: The `username` line equals the username that was requested (case-sensitive). This stops a wrong certificate being substituted.
+4. **Parameter check**: `p` and `alpha` in the certificate equal the values from `Pre_installed_CA_information.txt`.
+5. **Public key range**: The user public key is an integer with `1 ≤ key ≤ p - 1`.
 
 If any step fails, print which check failed, abort, and do not continue to encryption. Only after all five pass is the public key used.
 
@@ -110,9 +110,9 @@ If any step fails, print which check failed, abort, and do not continue to encry
 - Print concise progress: certificate fetched; each verification check passed or failed; files written.
 - Show "no certificate for that user" as a normal message, and server or network errors as clear failures.
 
-## 5. Math background
+## 5. El Gamal Cryptographic Operation
 
-El Gamal is Diffie-Hellman key agreement will be used to mask a message.
+El Gamal, a Diffie-Hellman key agreement, will be used to mask a message.
 
 **Public values**: the prime `p = 4294967291`, the base `alpha = 1000005`, and `beta = alpha^a mod p`. The private key is the exponent `a`. Recovering `a` from `beta` is the discrete-logarithm problem, which is hard.
 
@@ -136,7 +136,7 @@ Use Python's three-argument `pow(base, exp, mod)` for all modular exponentiation
 - A chunk is never `0`, because base64 characters are never the null byte.
 - Assert `1 \le b \le p-1`.
 
-## 6. Chunking and serialization (exact)
+## 6. Chunking and Serialization (exact)
 
 1. `m = base64_text.encode("ascii")` - 44 bytes.
 2. Split `m` into 11 groups of 4 bytes, in order.
@@ -145,7 +145,7 @@ Use Python's three-argument `pow(base, exp, mod)` for all modular exponentiation
 5. Serialize as `sigma.to_bytes(4, "big") + y2.to_bytes(4, "big")` - 8 bytes, sigma first, both big-endian.
 6. `base64.b64encode(8_bytes)` gives 12 characters (11 characters plus one `=` of padding).
 
-## 7. Output file formats
+## 7. Output File Formats
 
 **AES key file**: one base64 line of 44 characters.
 
@@ -155,7 +155,7 @@ Use Python's three-argument `pow(base, exp, mod)` for all modular exponentiation
 - Every line ends with CRLF (`\r\n`), with no other content (no header, no blank line).
 - Write in binary mode (`open(path, "wb")`) so Python does not translate `\r\n`.
 
-## 8. Non-functional and security requirements
+## 8. Non-functional and Security Requirements
 
 - Use `secrets` or `os.urandom`, never `random`, for the AES key and every `b`.
 - Never log or print the AES key, any `b` value, or your own username beyond what the user asked to see.
@@ -166,7 +166,7 @@ Use Python's three-argument `pow(base, exp, mod)` for all modular exponentiation
 - Implement the El Gamal math in a small module using `pow()`. Do not pull in third-party El Gamal implementations.
 - Do network calls with a timeout so the client never hangs.
 
-## 9. Testing and acceptance criteria
+## 9. Testing and Acceptance Criteria
 
 ### Local round-trip test using the default username's certificate
 
