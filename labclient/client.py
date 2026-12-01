@@ -187,8 +187,15 @@ def run_workflow(default: str, recipient_name: str, *, self_test: bool = False,
             raise ClientError("self_test", "Local keys do not match the verified certificate.")
 
     output_dir = results_directory()
-    key_path, cipher_path = output_dir / AES_KEY_FILENAME, output_dir / CIPHERTEXT_FILENAME
-    check_output_paths((key_path, cipher_path))
+    suffix = ""
+    number = 1
+    while True:
+        key_path = output_dir / f"{recipient_name}_{default}_AES_key{suffix}.txt"
+        cipher_path = output_dir / f"{recipient_name}_{default}_AES_enc_key{suffix}.txt"
+        if not key_path.exists() and not cipher_path.exists():
+            break
+        number += 1
+        suffix = f"_{number}"
     if not self_test:
         report("Generating and encrypting the AES key...")
     raw_key, key_text = generate_aes_key()
@@ -206,7 +213,7 @@ def run_workflow(default: str, recipient_name: str, *, self_test: bool = False,
             raise ClientError("self_test", "Recovered key does not match the original.")
         report("Self-test passed.")
     else:
-        report("Files written in results: aes_key.txt and elgamal_encrypted.txt.")
+        report("AES key and encrypted key saved in results.")
     return True
 
 

@@ -5,6 +5,7 @@ It starts a local server on 127.0.0.1 and opens your browser.
 """
 
 import json
+import base64
 import os
 import secrets
 import threading
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import client
 from errors import ClientError
+from image_crypto import process_image
 
 TOKEN = secrets.token_urlsafe(24)
 LOCK = threading.Lock()
@@ -31,12 +33,15 @@ def ta_dir() -> Path:
     return Path(client.BASE_DIR) / client.TA_INPUT_DIRNAME
 
 
-def work(default, recipient, self_test, decrypt_path):
+def work(default, recipient, self_test, decrypt_path, image_request=None):
     def report(message):
         push("progress", message)
 
     try:
-        if decrypt_path is not None:
+        if image_request is not None:
+            process_image(*image_request)
+            completed = True
+        elif decrypt_path is not None:
             client.decrypt_file(decrypt_path, report=report)
             completed = True
         else:
@@ -51,7 +56,9 @@ def work(default, recipient, self_test, decrypt_path):
             "Unexpected failure. Restart the app and retry; no success was reported.",
         )
     else:
-        if decrypt_path is not None:
+        if image_request is not None:
+            push("done", "Image saved in results.")
+        elif decrypt_path is not None:
             push("done", "Decryption complete.")
         elif self_test:
             push("done", "Self-test passed.")
@@ -60,7 +67,8 @@ def work(default, recipient, self_test, decrypt_path):
                 "done", "Encryption complete." if completed else "No certificate found."
             )
     finally:
-        STATE["busy"] = False
+        with LOCK:
+            STATE["busy"] = False
 
 
 PAGE = """<!doctype html>
@@ -101,6 +109,13 @@ PAGE = """<!doctype html>
 Generated files are saved in the results folder beside the app.</small>
 
 <div id="status">Ready</div>
+<hr><h2>Images</h2>
+<label for="imagefile">Image to encrypt, or .enc file to decrypt (maximum 20 MiB)</label>
+<input id="imagefile" type="file">
+<label for="imagekey">AES-key text file (original or recovered from El Gamal)</label>
+<input id="imagekey" type="file" accept=".txt">
+<div class="row"><button id="imageenc">Encrypt image</button><button id="imagedec">Decrypt image</button></div>
+<small>Use the same AES key to encrypt and decrypt. Original image bytes are preserved.</small>
 <div id="log"></div>
 
 <script>
@@ -108,7 +123,7 @@ const TOKEN="__TOKEN__";
 let since=0, busy=false;
 const $=id=>document.getElementById(id);
 const log=m=>{const l=$("log");l.textContent+=m+"\\n";l.scrollTop=l.scrollHeight};
-function setBusy(b){busy=b;["default","recipient","file","enc","test","dec","refresh"].forEach(i=>$(i).disabled=b)}
+function setBusy(b){busy=b;["default","recipient","file","enc","test","dec","refresh","imageenc","imagedec","imagefile","imagekey"].forEach(i=>$(i).disabled=b)}
 
 async function loadFiles(){
   const r=await fetch("/files?token="+TOKEN);const j=await r.json();
@@ -143,6 +158,20 @@ $("enc").onclick=()=>start("encrypt");
 $("test").onclick=()=>start("test");
 $("dec").onclick=()=>start("decrypt");
 $("refresh").onclick=loadFiles;
+async function imageAction(decrypt){
+ if(busy)return;
+ const f=$("imagefile").files[0], k=$("imagekey").files[0];
+ if(!f||!k){log("Select an image and an AES-key text file.");return}
+ if(f.size>20*1024*1024+1024||k.size>1024){log("Selected file is too large.");return}
+ setBusy(true);$("status").textContent="Processing image...";
+ try{
+  const bytes=new Uint8Array(await f.arrayBuffer());let binary="";
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  const r=await fetch("/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN,mode:decrypt?"image_decrypt":"image_encrypt",name:f.name,data:btoa(binary),key:await k.text()})});
+  const j=await r.json();if(!j.ok){log(j.error);setBusy(false)}
+ }catch(e){log("Could not process the selected files.");setBusy(false)}
+}
+$("imageenc").onclick=()=>imageAction(false);$("imagedec").onclick=()=>imageAction(true);
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.tagName==="INPUT")start("encrypt")});
 loadFiles();poll();
 </script></body></html>
@@ -207,7 +236,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "not found"}, 404)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            data = json.loads(self.rfile.read(min(length, 10_000)) or b"{}")
+            if not 0 < length <= 30 * 1024 * 1024:
+                return self._json({"ok": False, "error": "Invalid request size."}, 413)
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError
         except (ValueError, json.JSONDecodeError):
             return self._json({"ok": False, "error": "Invalid request."}, 400)
         if data.get("token") != TOKEN:
@@ -220,8 +253,19 @@ class Handler(BaseHTTPRequestHandler):
         mode = data.get("mode")
         default = recipient = ""
         decrypt_path = None
+        image_request = None
         try:
-            if mode == "decrypt":
+            if mode in ("image_encrypt", "image_decrypt"):
+                try:
+                    image_request = (
+                        base64.b64decode(data.get("data", ""), validate=True),
+                        str(data.get("name", "")),
+                        str(data.get("key", "")),
+                        mode == "image_decrypt",
+                    )
+                except (ValueError, TypeError):
+                    return self._json({"ok": False, "error": "Invalid image data."})
+            elif mode == "decrypt":
                 name = str(data.get("file", ""))
                 d = ta_dir().resolve()
                 path = (d / name).resolve()
@@ -239,8 +283,11 @@ class Handler(BaseHTTPRequestHandler):
         except ClientError as error:
             return self._json({"ok": False, "error": error.message})
 
-        STATE["busy"] = True
         with LOCK:
+            # Another request may have started while this one validated input.
+            if STATE["busy"]:
+                return self._json({"ok": False, "error": "An operation is already running."})
+            STATE["busy"] = True
             EVENTS.append(
                 (
                     "progress",
@@ -257,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         threading.Thread(
             target=work,
-            args=(default, recipient, mode == "test", decrypt_path),
+            args=(default, recipient, mode == "test", decrypt_path, image_request),
             daemon=True,
         ).start()
         self._json({"ok": True})

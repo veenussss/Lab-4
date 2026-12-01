@@ -144,3 +144,21 @@ Keep the live round-trip test from v1 section 9. Add the following offline tests
 | Local key files | Missing, malformed, or inconsistent local key files fail the explicit self-test, while normal encryption for another recipient works without them. |
 
 Fixed keys and exponents are permitted only in isolated tests. Test output must not disclose the default username's real private key or any generated secret.
+## Later requested changes: filenames and images
+
+These user requests supersede the original fixed output filenames and image-encryption scope restriction.
+
+- Save generated files in `results/`.
+- Save encrypted AES keys as `<recipient_username>_<default_username>_AES_enc_key.txt` and matching plaintext base64 keys as `<recipient_username>_<default_username>_AES_key.txt`.
+- Add matching `_2`, `_3`, etc. suffixes before `.txt` on repeated runs; preserve existing files.
+- Provide Encrypt image and Decrypt image buttons with image and AES-key file selectors. Accept a generated or El Gamal-recovered 44-character base64 key.
+- Encrypt locally using AES-256-GCM, a fresh secure 12-byte nonce and a 16-byte tag. Preserve exact image bytes. Limit images to 20 MiB.
+- Envelope: ASCII `LAB4IMG1`, two-byte big-endian filename length, UTF-8 filename (1-255 bytes), nonce, ciphertext and tag. Authenticate the complete header as associated data. Reject unsafe filenames.
+- Save encrypted images as `<original_filename>.enc` and decrypted images as `decrypted_<original_filename>`, with numeric suffixes on collisions, all under `results/`.
+- Reject wrong keys, tampering and unsupported formats without writing decrypted data. Never display key contents. Image operations need no server connection.
+- Test round trips, random nonces, collision handling, wrong keys and tampering in temporary folders. Leave user results untouched during tests.
+
+### Course image compatibility
+
+- Image decryption must also accept the course AES-256-GCM format: 12-byte nonce, ciphertext, and 16-byte tag, with no associated data. Use this format when the `LAB4IMG1` header is absent; always require successful authentication before saving.
+- For course inputs ending in `.aes.enc`, remove that suffix when constructing `decrypted_<original_filename>` in `results/`.
