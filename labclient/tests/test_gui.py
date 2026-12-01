@@ -60,7 +60,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(replies[0][1]['ok']); thread.return_value.start.assert_called_once()
         self.assertEqual(thread.call_args.kwargs['args'][:3],('sender','recipient',False))
     def test_request_started_during_validation_is_not_duplicated(self):
-        original=gui.client.validate_username
+        original=client.validate_username
         def racing_validation(*args,**kwargs):
             gui.STATE['busy']=True
             return original(*args,**kwargs)
