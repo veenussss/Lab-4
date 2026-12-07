@@ -1,4 +1,4 @@
-"""Authenticated binary image envelopes; no conversion or recompression."""
+"""Authenticated image encryption without conversion or recompression."""
 import secrets
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -11,7 +11,8 @@ MAGIC = b"LAB4IMG1"
 MAX_BYTES = 20 * 1024 * 1024
 
 
-def process_image(data: bytes, filename: str, key_text: str, decrypt=False) -> Path:
+def process_image(data: bytes, filename: str, key_text: str, decrypt=False,
+                  recipient_name: str = "", sender_name: str = "") -> Path:
     key = decode_key_text(key_text.strip())
     if not data or len(data) > MAX_BYTES + 1024:
         raise ClientError("input", "Select an image or encrypted image of at most 20 MiB.")
@@ -40,16 +41,21 @@ def process_image(data: bytes, filename: str, key_text: str, decrypt=False) -> P
         name = Path(filename.replace("\\", "/")).name
         if not name or len(name.encode("utf-8")) > 255 or ":" in name or len(data) > MAX_BYTES:
             raise ClientError("input", "Invalid image filename or image exceeds 20 MiB.")
-        encoded = name.encode("utf-8")
-        header = MAGIC + len(encoded).to_bytes(2, "big") + encoded
+        recipient_name = client.validate_username(recipient_name, recipient=True)
+        sender_name = client.validate_username(sender_name)
         nonce = secrets.token_bytes(12)
-        plain = header + nonce + AESGCM(key).encrypt(nonce, data, header)
-        name += ".enc"
+        plain = nonce + AESGCM(key).encrypt(nonce, data, None)
+        name = f"{recipient_name}_{sender_name}_{name}.aes.enc"
     directory = client.results_directory()
     output = directory / name
     number = 2
     while output.exists():
-        output = directory / f"{Path(name).stem}_{number}{Path(name).suffix}"
+        if not decrypt:
+            original = Path(filename.replace("\\", "/")).name
+            stem, suffix = Path(original).stem, Path(original).suffix
+            output = directory / f"{recipient_name}_{sender_name}_{stem}_{number}{suffix}.aes.enc"
+        else:
+            output = directory / f"{Path(name).stem}_{number}{Path(name).suffix}"
         number += 1
     client._write_new_files((("image output", output, plain),))
     return output

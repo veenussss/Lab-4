@@ -1,9 +1,12 @@
 """Browser-interface handlers and workers, without opening a browser/server."""
 import io
 import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import client
 import gui
 from errors import ClientError
 
@@ -29,10 +32,25 @@ class BrowserTests(unittest.TestCase):
             gui.work('s','r',False,None)
         self.assertNotIn('private_secret',str(gui.EVENTS))
     def test_image_worker(self):
-        with patch('gui.process_image') as process:
+        with patch('gui.process_image', return_value=Path('results/photo.jpg.aes.enc')) as process:
             gui.work('','',False,None,(b'data','name','key',True))
         process.assert_called_once_with(b'data','name','key',True)
-        self.assertEqual(gui.EVENTS[-1],('done','Image saved in results.'))
+        self.assertEqual(gui.EVENTS[-1],('done','Image saved in results/photo.jpg.aes.enc.'))
+    def test_image_encrypt_uses_usernames(self):
+        replies, thread = self.request({'token':gui.TOKEN,'mode':'image_encrypt',
+                                       'default':'sender','recipient':'recipient',
+                                       'name':'photo.jpg','data':'ZGF0YQ==','key':'key'})
+        self.assertTrue(replies[0][1]['ok'])
+        self.assertEqual(thread.call_args.kwargs['args'][-1],
+                         (b'data','photo.jpg','key',False,'recipient','sender'))
+    def test_lab5_inbox_is_available(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'labclient'
+            base.mkdir()
+            inbox = Path(folder) / 'encrypted files from Perk'
+            inbox.mkdir()
+            with patch.object(client, 'BASE_DIR', base):
+                self.assertEqual(gui.ta_dir(), inbox)
     def request(self,body,host='127.0.0.1:9999'):
         handler=object.__new__(gui.Handler)
         encoded=json.dumps(body).encode()

@@ -28,10 +28,15 @@ class ImageTests(unittest.TestCase):
         key = base64.b64encode(bytes(range(32))).decode()
         original = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
         with tempfile.TemporaryDirectory() as folder, patch.object(client, "BASE_DIR", Path(folder)):
-            encrypted = process_image(original, "photo.png", key)
-            second = process_image(original, "photo.png", key)
+            encrypted = process_image(original, "photo.png", key, False, "recipient", "sender")
+            second = process_image(original, "photo.png", key, False, "recipient", "sender")
+            self.assertEqual(encrypted.name, "recipient_sender_photo.png.aes.enc")
+            self.assertEqual(second.name, "recipient_sender_photo_2.png.aes.enc")
             self.assertNotEqual(encrypted, second)
             self.assertNotEqual(encrypted.read_bytes(), second.read_bytes())
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            blob = encrypted.read_bytes()
+            self.assertEqual(AESGCM(bytes(range(32))).decrypt(blob[:12], blob[12:], None), original)
             recovered = process_image(encrypted.read_bytes(), encrypted.name, key, True)
             self.assertEqual(recovered.read_bytes(), original)
             before = set(recovered.parent.iterdir())
@@ -40,3 +45,15 @@ class ImageTests(unittest.TestCase):
                 with self.assertRaises(ClientError):
                     process_image(blob, "photo.enc", badkey, True)
             self.assertEqual(set(recovered.parent.iterdir()), before)
+
+    def test_legacy_envelope_still_decrypts(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        raw_key, nonce = bytes(range(32)), bytes(range(12))
+        key = base64.b64encode(raw_key).decode()
+        name = b"photo.png"
+        header = b"LAB4IMG1" + len(name).to_bytes(2, "big") + name
+        blob = header + nonce + AESGCM(raw_key).encrypt(nonce, b"original", header)
+        with tempfile.TemporaryDirectory() as folder, patch.object(client, "BASE_DIR", Path(folder)):
+            output = process_image(blob, "old-format.enc", key, True)
+            self.assertEqual(output.name, "decrypted_photo.png")
+            self.assertEqual(output.read_bytes(), b"original")

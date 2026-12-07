@@ -52,7 +52,7 @@ class CoreTests(unittest.TestCase):
         cls.ca = cert.CAInfo(P, ALPHA, cls.signer.public_key())
 
     def test_course_certificate(self):
-        text = (ROOT/'crypto_message_spec_v3.md').read_text(encoding='utf-8')
+        text = (ROOT.parent/'crypto_message_spec_v3.md').read_text(encoding='utf-8')
         sample = text.split('### 13.5 Test certificate')[1].split('```')[1].strip()
         raw = ('\r\n'.join(sample.splitlines())+'\r\n').encode()
         self.assertEqual(cert.verify_certificate(raw, 'mperkin2', cert.load_ca_info(ROOT/client.CA_INFO_FILENAME)).beta, 1034503561)

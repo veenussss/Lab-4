@@ -2,7 +2,9 @@
 
 A Python client with command-line and browser interfaces. It verifies a recipient's CA-signed certificate, generates a 256-bit AES key locally, and encrypts the key's base64 text using El Gamal. Only `get_certificate` is sent to the course server.
 
-Start the graphical interface with `.\.venv\Scripts\python.exe gui.py`. For image encryption/decryption, select an image or encrypted image and the matching plaintext AES-key text file. The recovered El Gamal AES-key file can be used for received images. Both the application's `LAB4IMG1` format and the course's nonce/ciphertext/tag format are supported for image decryption. All outputs go into `results/`.
+Start the graphical interface with `.\.venv\Scripts\python.exe gui.py`. In the Lab 5 layout, the received-key picker reads `../encrypted files from Perk/`; it also supports the older `encrypted files from TA/` folder beside the app. For image encryption/decryption, select an image or encrypted image and the matching plaintext AES-key text file. The recovered El Gamal AES-key file can be used for received images. New images use the course's nonce/ciphertext/tag format; decryption also supports the older `LAB4IMG1` format. All outputs go into `results/`.
+
+Enter your username and the recipient's username before encrypting an image. An image named `image.jpg` is saved as `<recipient>_<your_username>_image.jpg.aes.enc`. The interface reports the exact saved filename. Repeated encryptions add `_2`, `_3`, and so on before the image extension.
 
 ## Setup
 

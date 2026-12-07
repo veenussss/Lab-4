@@ -30,6 +30,9 @@ def push(kind, message):
 
 
 def ta_dir() -> Path:
+    lab5_inbox = Path(client.BASE_DIR).parent / "encrypted files from Perk"
+    if lab5_inbox.is_dir():
+        return lab5_inbox
     return Path(client.BASE_DIR) / client.TA_INPUT_DIRNAME
 
 
@@ -39,7 +42,7 @@ def work(default, recipient, self_test, decrypt_path, image_request=None):
 
     try:
         if image_request is not None:
-            process_image(*image_request)
+            image_output = process_image(*image_request)
             completed = True
         elif decrypt_path is not None:
             client.decrypt_file(decrypt_path, report=report)
@@ -57,7 +60,7 @@ def work(default, recipient, self_test, decrypt_path, image_request=None):
         )
     else:
         if image_request is not None:
-            push("done", "Image saved in results.")
+            push("done", f"Image saved in results/{image_output.name}.")
         elif decrypt_path is not None:
             push("done", "Decryption complete.")
         elif self_test:
@@ -115,7 +118,7 @@ Generated files are saved in the results folder beside the app.</small>
 <label for="imagekey">AES-key text file (original or recovered from El Gamal)</label>
 <input id="imagekey" type="file" accept=".txt">
 <div class="row"><button id="imageenc">Encrypt image</button><button id="imagedec">Decrypt image</button></div>
-<small>Use the same AES key to encrypt and decrypt. Original image bytes are preserved.</small>
+<small>For encryption, enter your username and the recipient above. Use the matching AES key for decryption. Original image bytes are preserved.</small>
 <div id="log"></div>
 
 <script>
@@ -167,7 +170,7 @@ async function imageAction(decrypt){
  try{
   const bytes=new Uint8Array(await f.arrayBuffer());let binary="";
   for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  const r=await fetch("/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN,mode:decrypt?"image_decrypt":"image_encrypt",name:f.name,data:btoa(binary),key:await k.text()})});
+  const r=await fetch("/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN,mode:decrypt?"image_decrypt":"image_encrypt",default:$("default").value,recipient:$("recipient").value,name:f.name,data:btoa(binary),key:await k.text()})});
   const j=await r.json();if(!j.ok){log(j.error);setBusy(false)}
  }catch(e){log("Could not process the selected files.");setBusy(false)}
 }
@@ -257,12 +260,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if mode in ("image_encrypt", "image_decrypt"):
                 try:
+                    if mode == "image_encrypt":
+                        default = client.validate_username(str(data.get("default", "")))
+                        recipient = client.validate_username(
+                            str(data.get("recipient", "")), recipient=True
+                        )
                     image_request = (
                         base64.b64decode(data.get("data", ""), validate=True),
                         str(data.get("name", "")),
                         str(data.get("key", "")),
                         mode == "image_decrypt",
                     )
+                    if mode == "image_encrypt":
+                        image_request += (recipient, default)
                 except (ValueError, TypeError):
                     return self._json({"ok": False, "error": "Invalid image data."})
             elif mode == "decrypt":

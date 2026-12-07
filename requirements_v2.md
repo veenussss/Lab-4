@@ -153,12 +153,13 @@ These user requests supersede the original fixed output filenames and image-encr
 - Add matching `_2`, `_3`, etc. suffixes before `.txt` on repeated runs; preserve existing files.
 - Provide Encrypt image and Decrypt image buttons with image and AES-key file selectors. Accept a generated or El Gamal-recovered 44-character base64 key.
 - Encrypt locally using AES-256-GCM, a fresh secure 12-byte nonce and a 16-byte tag. Preserve exact image bytes. Limit images to 20 MiB.
-- Envelope: ASCII `LAB4IMG1`, two-byte big-endian filename length, UTF-8 filename (1-255 bytes), nonce, ciphertext and tag. Authenticate the complete header as associated data. Reject unsafe filenames.
-- Save encrypted images as `<original_filename>.enc` and decrypted images as `decrypted_<original_filename>`, with numeric suffixes on collisions, all under `results/`.
+- The earlier Lab 4 image envelope was ASCII `LAB4IMG1`, two-byte big-endian filename length, UTF-8 filename (1-255 bytes), nonce, ciphertext and tag, with the header authenticated as associated data. Keep decryption support for this format.
+- For Lab 5 encryption, use the course format: nonce (12 bytes), ciphertext, and tag (16 bytes), with no associated data.
+- Save encrypted images as `<recipient_username>_<default_username>_<original_filename>.aes.enc` and decrypted images as `decrypted_<original_filename>`, with numeric suffixes on collisions, all under `results/`.
 - Reject wrong keys, tampering and unsupported formats without writing decrypted data. Never display key contents. Image operations need no server connection.
 - Test round trips, random nonces, collision handling, wrong keys and tampering in temporary folders. Leave user results untouched during tests.
 
 ### Course image compatibility
 
-- Image decryption must also accept the course AES-256-GCM format: 12-byte nonce, ciphertext, and 16-byte tag, with no associated data. Use this format when the `LAB4IMG1` header is absent; always require successful authentication before saving.
+- Image decryption accepts the course AES-256-GCM format when the `LAB4IMG1` header is absent; always require successful authentication before saving.
 - For course inputs ending in `.aes.enc`, remove that suffix when constructing `decrypted_<original_filename>` in `results/`.

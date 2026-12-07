@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
-import test_lab4 as fixtures
-from test_lab4 import A, BETA, TEXT, P, ALPHA
+import test_lab5 as fixtures
+from test_lab5 import A, BETA, TEXT, P, ALPHA
 import client
 import cert
 import elgamal
